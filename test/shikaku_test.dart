@@ -232,6 +232,64 @@ void main() {
       expect(c.hint(), isFalse);
       c.dispose();
     });
+
+    test('draws anything by default', () {
+      const whole = GridRect(top: 0, left: 0, height: 5, width: 5);
+      final c = ShikakuController(puzzle: puzzle);
+      expect(c.rejects(whole), isFalse);
+      expect(c.addRect(whole), isTrue);
+      expect(c.rects, [whole]);
+      c.dispose();
+    });
+
+    test('reject: invalid refuses rule breakers only', () {
+      final c = ShikakuController(
+        puzzle: puzzle,
+        reject: ShikakuRejection.invalid,
+      );
+      const whole = GridRect(top: 0, left: 0, height: 5, width: 5);
+      expect(c.addRect(whole), isFalse);
+      expect(c.rects, isEmpty);
+      expect(c.canUndo, isFalse, reason: 'a refusal is not a move');
+
+      final placed = _validButWrong(puzzle);
+      expect(placed, isNotNull, reason: 'test puzzle needs such a rectangle');
+      expect(c.addRect(placed!), isTrue);
+      expect(c.rects, [placed]);
+      c.dispose();
+    });
+
+    test('reject: wrong refuses anything outside the solution', () {
+      final c = ShikakuController(
+        puzzle: puzzle,
+        reject: ShikakuRejection.wrong,
+        countMistakes: true,
+      );
+      final placed = _validButWrong(puzzle)!;
+      expect(c.rejects(placed), isTrue);
+      expect(c.addRect(placed), isFalse);
+      expect(c.rects, isEmpty);
+      expect(c.mistakes, 1);
+      expect(c.moves, 0);
+
+      for (final rect in puzzle.solution) {
+        expect(c.addRect(rect), isTrue);
+      }
+      expect(c.isSolved, isTrue);
+      expect(c.addRect(placed), isFalse, reason: 'game is over');
+      c.dispose();
+    });
+
+    test('rules text follows the rejection setting', () {
+      String mistakes(ShikakuRejection r) => shikakuRules(reject: r)
+          .sections
+          .firstWhere((s) => s.title == 'Mistakes and hints')
+          .points
+          .first;
+      expect(mistakes(ShikakuRejection.none), contains('red outline'));
+      expect(mistakes(ShikakuRejection.invalid), contains('breaks a rule'));
+      expect(mistakes(ShikakuRejection.wrong), contains('part of the answer'));
+    });
   });
 
   group('Shikaku widgets', () {
@@ -267,6 +325,49 @@ void main() {
 
       await tester.tapAt(origin + const Offset(75, 25));
       await tester.pump();
+      expect(controller.rects, isEmpty);
+    });
+
+    testWidgets('a refused rectangle shrinks away and is not drawn',
+        (tester) async {
+      final controller = ShikakuController(
+        puzzle: generator.generate(rows: 5, seed: 31),
+        reject: ShikakuRejection.wrong,
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 250,
+              height: 250,
+              child: ShikakuBoard(controller: controller),
+            ),
+          ),
+        ),
+      ));
+      final error =
+          PuzzleTheme.of(tester.element(find.byType(ShikakuBoard))).errorColor;
+      Finder refused() => find.byWidgetPredicate((w) =>
+          w is DecoratedBox &&
+          w.decoration is BoxDecoration &&
+          (w.decoration as BoxDecoration).border?.top.color == error);
+
+      // The whole board holds several numbers: never part of the answer.
+      final origin = tester.getTopLeft(find.byType(ShikakuBoard));
+      final gesture = await tester.startGesture(origin + const Offset(25, 25));
+      await gesture.moveTo(origin + const Offset(125, 125));
+      await tester.pump();
+      await gesture.moveTo(origin + const Offset(225, 225));
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      expect(controller.rects, isEmpty);
+
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(refused(), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(refused(), findsNothing);
       expect(controller.rects, isEmpty);
     });
 
@@ -309,4 +410,33 @@ void main() {
       expect(find.text('Hint'), findsOneWidget);
     });
   });
+}
+
+/// A rectangle that follows the rules (one number, the right size) but
+/// isn't in the solution, if [puzzle] has one.
+GridRect? _validButWrong(ShikakuPuzzle puzzle) {
+  final c = ShikakuController(puzzle: puzzle);
+  try {
+    for (final clue in puzzle.clues) {
+      for (var h = 1; h <= clue.value; h++) {
+        if (clue.value % h != 0) continue;
+        final w = clue.value ~/ h;
+        for (var top = clue.position.row - h + 1;
+            top <= clue.position.row;
+            top++) {
+          for (var left = clue.position.col - w + 1;
+              left <= clue.position.col;
+              left++) {
+            if (top < 0 || left < 0) continue;
+            if (top + h > puzzle.rows || left + w > puzzle.cols) continue;
+            final r = GridRect(top: top, left: left, height: h, width: w);
+            if (c.isValid(r) && !puzzle.solution.contains(r)) return r;
+          }
+        }
+      }
+    }
+    return null;
+  } finally {
+    c.dispose();
+  }
 }

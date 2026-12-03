@@ -3,6 +3,20 @@ import '../core/puzzle_difficulty.dart';
 import 'grid_rect.dart';
 import 'shikaku_puzzle.dart';
 
+/// Which rectangles [ShikakuController.addRect] refuses to draw.
+enum ShikakuRejection {
+  /// Draw every rectangle, right or wrong (the default).
+  none,
+
+  /// Refuse rectangles that break the rules: no number inside, more than
+  /// one, or a size that doesn't match the number.
+  invalid,
+
+  /// Refuse any rectangle that isn't part of the solution, including ones
+  /// that follow the rules but are in the wrong place or the wrong shape.
+  wrong,
+}
+
 /// Game state and rules for a [ShikakuPuzzle].
 ///
 /// Use it with `ShikakuGame` / `ShikakuBoard`, or drive your own UI with
@@ -21,6 +35,7 @@ class ShikakuController
     super.startClock,
     this.countMistakes = false,
     this.revealMistakes = false,
+    this.reject = ShikakuRejection.none,
   });
 
   /// Whether drawing a rectangle that isn't in the solution counts as a
@@ -30,6 +45,10 @@ class ShikakuController
   /// Whether rectangles that aren't in the solution are flagged (see
   /// [isWrong]).
   final bool revealMistakes;
+
+  /// Which rectangles [addRect] refuses. `ShikakuBoard` animates a refused
+  /// rectangle shrinking back into its number.
+  final ShikakuRejection reject;
 
   List<GridRect> _rects = [];
 
@@ -83,16 +102,34 @@ class ShikakuController
   /// Number of cells covered by rectangles.
   int get coveredCells => _rects.fold(0, (sum, r) => sum + r.area);
 
+  /// Whether [addRect] would refuse [rect], given [reject].
+  bool rejects(GridRect rect) => switch (reject) {
+        ShikakuRejection.none => false,
+        ShikakuRejection.invalid => !isValid(rect),
+        ShikakuRejection.wrong => !puzzle.solution.contains(rect),
+      };
+
   /// Draws [rect], replacing any rectangles it overlaps.
-  void addRect(GridRect rect) {
-    if (!acceptsInput) return;
+  ///
+  /// Returns `false` if it wasn't drawn: the game is over, or [reject]
+  /// refuses it. A refused rectangle leaves the board as it was, and counts
+  /// as a mistake when [countMistakes] is on.
+  bool addRect(GridRect rect) {
+    if (!acceptsInput) return false;
     if (rect.top < 0 ||
         rect.left < 0 ||
         rect.bottom >= puzzle.rows ||
         rect.right >= puzzle.cols) {
       throw RangeError('$rect lies outside the grid.');
     }
-    if (_rects.contains(rect)) return;
+    if (_rects.contains(rect)) return true;
+    if (rejects(rect)) {
+      if (countMistakes) {
+        countMistake();
+        notifyListeners();
+      }
+      return false;
+    }
     pushUndo();
     _rects = [
       for (final r in _rects)
@@ -103,6 +140,7 @@ class ShikakuController
     if (countMistakes && !puzzle.solution.contains(rect)) countMistake();
     checkCompletion();
     notifyListeners();
+    return true;
   }
 
   /// Removes the rectangle covering [row], [col], if any.

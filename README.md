@@ -48,7 +48,7 @@ More games are on the way.
 
 ```yaml
 dependencies:
-  puzzle_games_kit: ^0.2.0
+  puzzle_games_kit: ^0.3.0
 ```
 
 ```dart
@@ -201,6 +201,27 @@ ShikakuGame(controller: controller);
 Drag from one corner to the other to draw a rectangle (it shows its size
 while you drag and replaces anything it overlaps). Tap a rectangle to remove
 it. Rectangles that break the rules get a red outline.
+
+To stop wrong rectangles being drawn at all, set `reject`. A refused
+rectangle flashes red, shakes and shrinks back into its number:
+
+```dart
+final controller = ShikakuController(
+  puzzle: puzzle,
+  reject: ShikakuRejection.wrong, // or .invalid for rule breakers only
+);
+
+// Explain it in the How to play sheet too.
+ShikakuGame(
+  controller: controller,
+  rules: shikakuRules(reject: ShikakuRejection.wrong),
+);
+```
+
+`ShikakuRejection.invalid` refuses rectangles that break the rules (no
+number, more than one, or the wrong size). `ShikakuRejection.wrong` also
+refuses ones that follow the rules but aren't part of the answer, which makes
+the puzzle easier. `addRect` returns `false` for a refused rectangle.
 
 ```dart
 ShikakuBoard(

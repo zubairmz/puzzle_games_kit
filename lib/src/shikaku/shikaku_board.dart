@@ -44,7 +44,10 @@ typedef ShikakuRectBuilder = Widget Function(
 /// An interactive Shikaku grid for a [ShikakuController].
 ///
 /// Drag from one cell to another to draw a rectangle (it replaces anything
-/// it overlaps); tap a rectangle to remove it. With [enableKeyboard], arrows
+/// it overlaps); tap a rectangle to remove it. When the controller refuses
+/// a rectangle (see [ShikakuController.reject]), it flashes in the error
+/// colour, shakes and shrinks back into its number (or the cell the drag
+/// started from, if it holds no number). With [enableKeyboard], arrows
 /// move a cursor, Space marks one corner and then the other, Escape cancels,
 /// Backspace removes and Ctrl/Cmd+Z undoes.
 class ShikakuBoard extends StatefulWidget {
@@ -59,6 +62,7 @@ class ShikakuBoard extends StatefulWidget {
     this.enableKeyboard = true,
     this.autofocus = false,
     this.rectBuilder,
+    this.hapticOnReject = true,
   });
 
   /// The game to show and control.
@@ -85,12 +89,24 @@ class ShikakuBoard extends StatefulWidget {
   /// Replaces the default rectangle drawing.
   final ShikakuRectBuilder? rectBuilder;
 
+  /// Vibrate briefly when a rectangle is refused.
+  final bool hapticOnReject;
+
+  /// How long a refused rectangle takes to shake and shrink away.
+  static const rejectDuration = Duration(milliseconds: 480);
+
   @override
   State<ShikakuBoard> createState() => _ShikakuBoardState();
 }
 
-class _ShikakuBoardState extends State<ShikakuBoard> {
+class _ShikakuBoardState extends State<ShikakuBoard>
+    with SingleTickerProviderStateMixin {
   final FocusNode _focusNode = FocusNode(debugLabel: 'ShikakuBoard');
+
+  /// A refused rectangle shrinking from [_rejectFrom] into [_rejectTo].
+  late final AnimationController _reject;
+  GridRect? _rejectFrom;
+  GridRect? _rejectTo;
   CellPosition? _anchor;
   CellPosition? _current;
   CellPosition? _cursor;
@@ -106,9 +122,62 @@ class _ShikakuBoardState extends State<ShikakuBoard> {
       : null;
 
   @override
+  void initState() {
+    super.initState();
+    _reject = AnimationController(
+      vsync: this,
+      duration: ShikakuBoard.rejectDuration,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() {
+            _rejectFrom = null;
+            _rejectTo = null;
+          });
+        }
+      });
+  }
+
+  @override
   void dispose() {
+    _reject.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  /// Draws [rect], or plays the refusal animation if the controller
+  /// refuses it. [start] is where the drag began.
+  void _commit(GridRect rect, CellPosition start) {
+    if (_c.addRect(rect) || !_c.rejects(rect)) return;
+    if (widget.hapticOnReject) HapticFeedback.mediumImpact();
+    final theme = PuzzleTheme.of(context, widget.theme);
+    if (theme.animationDuration == Duration.zero ||
+        MediaQuery.maybeDisableAnimationsOf(context) == true) {
+      return;
+    }
+    // Shrink back into the number inside (the one nearest the start of the
+    // drag if there are several), or into the starting cell.
+    var target = start;
+    var best = -1;
+    for (final i in _c.cluesIn(rect)) {
+      final p = _c.puzzle.clues[i].position;
+      final d = (p.row - start.row).abs() + (p.col - start.col).abs();
+      if (best == -1 || d < best) {
+        best = d;
+        target = p;
+      }
+    }
+    setState(() {
+      _rejectFrom = rect;
+      _rejectTo = GridRect.fromCorners(target, target);
+    });
+    _reject.forward(from: 0);
+  }
+
+  void _stopReject() {
+    if (_rejectFrom == null) return;
+    _reject.stop();
+    _rejectFrom = null;
+    _rejectTo = null;
   }
 
   CellPosition? _cellAt(Offset local, Size size) {
@@ -145,7 +214,7 @@ class _ShikakuBoardState extends State<ShikakuBoard> {
     // A tap on an empty "1" clue is a complete one-cell rectangle.
     final clue = _c.puzzle.clueIndexAt(cell.row, cell.col);
     if (clue != -1 && _c.puzzle.clues[clue].value == 1) {
-      _c.addRect(GridRect.fromCorners(cell, cell));
+      _commit(GridRect.fromCorners(cell, cell), cell);
     }
   }
 
@@ -154,6 +223,7 @@ class _ShikakuBoardState extends State<ShikakuBoard> {
     final cell = _cellAt(local, size);
     if (cell == null) return;
     setState(() {
+      _stopReject();
       _anchor = cell;
       _current = cell;
     });
@@ -167,11 +237,12 @@ class _ShikakuBoardState extends State<ShikakuBoard> {
 
   void _onPanEnd() {
     final rect = _preview;
+    final start = _anchor;
     setState(() {
       _anchor = null;
       _current = null;
     });
-    if (rect != null) _c.addRect(rect);
+    if (rect != null && start != null) _commit(rect, start);
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
@@ -209,6 +280,7 @@ class _ShikakuBoardState extends State<ShikakuBoard> {
         key == LogicalKeyboardKey.enter) {
       if (_anchor == null) {
         setState(() {
+          _stopReject();
           _cursor = cursor;
           _anchor = cursor;
           _current = cursor;
@@ -324,6 +396,13 @@ class _ShikakuBoardState extends State<ShikakuBoard> {
                     fontSize: cellSize * 0.32,
                   ),
                 ),
+              if (_rejectFrom != null && _rejectTo != null)
+                _RejectedRect(
+                  animation: _reject,
+                  from: area(_rejectFrom!),
+                  to: area(_rejectTo!),
+                  theme: theme,
+                ),
               for (final clue in _c.puzzle.clues)
                 Positioned(
                   left: clue.position.col * cellSize,
@@ -429,6 +508,61 @@ class _ShikakuBoardState extends State<ShikakuBoard> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// A refused rectangle: it shakes in the error colour, then shrinks into
+/// its number and fades out.
+class _RejectedRect extends StatelessWidget {
+  const _RejectedRect({
+    required this.animation,
+    required this.from,
+    required this.to,
+    required this.theme,
+  });
+
+  final Animation<double> animation;
+  final Rect from;
+  final Rect to;
+  final PuzzleTheme theme;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, _) {
+        final t = animation.value;
+        // First third: a quick shake. Then shrink and fade.
+        const shakeEnd = 0.32;
+        final shake = t < shakeEnd
+            ? math.sin(t / shakeEnd * math.pi * 3) * 6 * (1 - t / shakeEnd)
+            : 0.0;
+        final shrink = t < shakeEnd
+            ? 0.0
+            : Curves.easeInCubic.transform((t - shakeEnd) / (1 - shakeEnd));
+        final rect = Rect.lerp(from, to, shrink)!.shift(Offset(shake, 0));
+        final opacity = (1 - shrink * 0.85).clamp(0.0, 1.0);
+        return Positioned.fromRect(
+          rect: rect,
+          child: IgnorePointer(
+            child: Opacity(
+              opacity: opacity,
+              child: Padding(
+                padding: const EdgeInsets.all(2),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: theme.errorColor.withValues(alpha: 0.18),
+                    borderRadius:
+                        BorderRadius.circular(math.max(theme.cellRadius, 6)),
+                    border: Border.all(color: theme.errorColor, width: 2),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -1,12 +1,18 @@
 import '../core/puzzle_rules.dart';
+import 'shikaku_controller.dart';
 
 /// The default "how to play" text for Shikaku.
 ///
 /// The "Keyboard" section is included when [keyboardHelp] is `true`; by
-/// default only on web and desktop.
+/// default only on web and desktop. Pass the controller's
+/// [ShikakuController.reject] as [reject] so the text explains what happens
+/// to a refused rectangle.
 ///
 /// Change any part with [PuzzleRules.copyWith].
-PuzzleRules shikakuRules({bool? keyboardHelp}) {
+PuzzleRules shikakuRules({
+  bool? keyboardHelp,
+  ShikakuRejection reject = ShikakuRejection.none,
+}) {
   final keyboard = keyboardHelp ?? hasKeyboardByDefault;
   return PuzzleRules(
     title: 'Shikaku',
@@ -35,11 +41,20 @@ PuzzleRules shikakuRules({bool? keyboardHelp}) {
           'Undo takes back your last move, and Clear empties the board.',
         ],
       ),
-      const PuzzleRulesSection(
+      PuzzleRulesSection(
         title: 'Mistakes and hints',
         points: [
-          'A rectangle with a red outline breaks a rule: it holds no number, '
-              'more than one, or the wrong number of cells.',
+          switch (reject) {
+            ShikakuRejection.none =>
+              'A rectangle with a red outline breaks a rule: it holds no '
+                  'number, more than one, or the wrong number of cells.',
+            ShikakuRejection.invalid =>
+              'A rectangle that breaks a rule (no number, more than one, or '
+                  'the wrong number of cells) shrinks back and isn\'t drawn.',
+            ShikakuRejection.wrong =>
+              'Only rectangles that are part of the answer stay. Any other '
+                  'rectangle or square shrinks back into its number.',
+          },
           'A hint draws one correct rectangle for you.',
           'Every puzzle has exactly one solution, so it can always be solved '
               'by logic alone, without guessing.',

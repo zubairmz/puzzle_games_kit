@@ -1,3 +1,18 @@
+## 0.3.0
+
+* Shikaku: `ShikakuController.reject` stops wrong rectangles being drawn.
+  `ShikakuRejection.invalid` refuses rectangles that break the rules;
+  `ShikakuRejection.wrong` refuses any rectangle that isn't part of the
+  answer. Off by default.
+* `ShikakuBoard` animates a refused rectangle: it flashes red, shakes and
+  shrinks back into its number. It also vibrates briefly
+  (`hapticOnReject`). The animation is skipped when animations are turned
+  off.
+* `ShikakuController.addRect` now returns whether the rectangle was drawn,
+  and `rejects(rect)` tells you in advance.
+* `shikakuRules(reject: ...)` explains refused rectangles in the How to play
+  text.
+
 ## 0.2.0
 
 * `saveState()` and `restoreState()` on every controller: save a game in
